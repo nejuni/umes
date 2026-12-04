@@ -16,7 +16,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import com.nejuni.umes.core.Hosts
 import com.nejuni.umes.core.LoadTurns
 import com.nejuni.umes.core.Pressure
 import com.nejuni.umes.core.SleepRules
@@ -70,8 +69,14 @@ class Tabs(private val app: App) {
 
     // Opening and showing
 
-    fun newTab(url: String = "", private: Boolean = false, openerId: Int = 0, show: Boolean = true): Tab {
+    fun newTab(url: String = "", private: Boolean = false, openerId: Int = 0, show: Boolean = true, group: String? = null): Tab {
         val tab = Tab(nextId++, url, "", private, openerId)
+        val opener = byId(openerId)
+        val inheritedGroup = when {
+            opener != null -> if (app.prefs.linksInGroup) opener.group else "Default"
+            else -> current?.group ?: "Default"
+        }
+        if (app.prefs.tabGroups) tab.group = group ?: inheritedGroup
         list.add(tab)
         if (show) show(tab) else preload(tab)
         save()
@@ -120,7 +125,6 @@ class Tabs(private val app: App) {
     private fun leave(tab: Tab) {
         val web = tab.web ?: return
         tab.lastUsed = System.currentTimeMillis()
-        tab.picking = false
         capture(tab)
         if (tab.onCall) {
             // A call stays attached, so the page keeps running.
@@ -154,17 +158,12 @@ class Tabs(private val app: App) {
                 }
             }
         }
-        app.shield.whenReady {
-            if (tab.web !== web) return@whenReady
-            tab.pageHost = hostOf(tab.url)
-            val restored = saved != null && web.restoreState(saved) != null
-            if (!restored && !tab.isBlank) web.loadUrl(tab.url)
-        }
+        val restored = saved != null && web.restoreState(saved) != null
+        if (!restored && !tab.isBlank) web.loadUrl(tab.url)
     }
 
     fun navigate(tab: Tab, url: String) {
         tab.url = url
-        tab.pageHost = hostOf(url)
         tab.state = null
         tab.kept = null
         tab.failed = false
@@ -182,7 +181,7 @@ class Tabs(private val app: App) {
     /** A popup needs its WebView at once, and must not load anything itself. */
     fun popup(opener: Tab): WebView? {
         val screen = host ?: return null
-        val tab = Tab(nextId++, "", "", opener.private, opener.id)
+        val tab = Tab(nextId++, "", "", opener.private, opener.id).apply { group = opener.group }
         list.add(tab)
         val web = screen.web.create(tab)
         tab.web = web
@@ -232,12 +231,9 @@ class Tabs(private val app: App) {
         tab.loading = false
         tab.onCall = false
         tab.dialogOpen = false
-        tab.picking = false
         tab.leftPlaying = false
         tab.playingFrames.clear()
         tab.restoreHandler = null
-        tab.hideHandler = null
-        tab.hideScript = ""
         web.stopLoading()
         web.webChromeClient = null
         web.webViewClient = WebViewClient()
@@ -468,7 +464,7 @@ class Tabs(private val app: App) {
             val state = tab.web?.let { web -> Bundle().takeIf { web.saveState(it) != null } } ?: tab.state
             val o = JSONObject()
                 .put("id", tab.id).put("url", tab.url).put("title", tab.title)
-                .put("pinned", tab.pinned).put("desktop", tab.desktop)
+                .put("pinned", tab.pinned).put("desktop", tab.desktop).put("group", tab.group)
                 .put("used", tab.lastUsed).put("opener", tab.openerId)
             state?.let { pack(it) }?.let { o.put("state", it) }
             array.put(o)
@@ -515,6 +511,7 @@ class Tabs(private val app: App) {
                     val tab = Tab(o.getInt("id"), o.getString("url"), o.optString("title"), false, o.optInt("opener"))
                     tab.pinned = o.optBoolean("pinned")
                     tab.desktop = o.optBoolean("desktop")
+                    tab.group = o.optString("group", "Default")
                     tab.lastUsed = o.optLong("used", tab.lastUsed)
                     if (o.has("state")) tab.state = unpack(o.getString("state"))
                     File(shotDir, "${tab.id}.jpg").takeIf { it.exists() }?.let { tab.shotFile = it }
@@ -539,6 +536,6 @@ class Tabs(private val app: App) {
 
     companion object {
         fun hostOf(url: String): String = Uri.parse(url).host.orEmpty()
-        fun siteOf(url: String): String = Hosts.site(hostOf(url))
+        fun siteOf(url: String): String = hostOf(url)
     }
 }

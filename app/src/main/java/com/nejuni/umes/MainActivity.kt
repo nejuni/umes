@@ -39,6 +39,7 @@ import android.webkit.WebView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -66,6 +67,8 @@ class MainActivity : Activity(), Host {
     private lateinit var forwardButton: TextView
     private lateinit var tabsButton: TextView
     private lateinit var findBar: LinearLayout
+    private lateinit var groupBar: LinearLayout
+    private lateinit var groupScroll: HorizontalScrollView
     private lateinit var findField: EditText
 
     private var coverTab = 0
@@ -233,6 +236,9 @@ class MainActivity : Activity(), Host {
         column.addView(findBar, wide())
         column.addView(pageArea, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         column.addView(progress, wide(dp(3)))
+        groupBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        groupScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(groupBar) }
+        column.addView(groupScroll, wide())
         column.addView(bar, wide())
         root.addView(column, fill())
 
@@ -248,7 +254,6 @@ class MainActivity : Activity(), Host {
     private fun showStartPage() {
         startList.removeAllViews()
         startList.addView(label("umes", 44f, R.color.accent))
-        startList.addView(label("${app.shield.totalBlocked()} ads and trackers blocked", 13f, R.color.muted))
         app.library.bookmarks.all().take(30).forEach { entry ->
             startList.addView(label(entry.title.ifBlank { entry.url }, 16f, R.color.text).apply {
                 setPadding(0, dp(14), 0, dp(2))
@@ -276,7 +281,6 @@ class MainActivity : Activity(), Host {
         crashPage.visibility = View.GONE
         cover.bringToFront()
         crashPage.bringToFront()
-        web.applyStyles(tab, view)
         if (restoring) showCover(tab) else hideCover()
     }
 
@@ -327,12 +331,64 @@ class MainActivity : Activity(), Host {
 
     override fun refresh(tab: Tab) {
         tabsButton.text = "[${app.tabs.list.size}]"
+        refreshGroupBar()
         if (tab.id != app.tabs.currentId) return
         if (!address.hasFocus()) showAddress(tab)
         progress.progress = tab.progress
         progress.visibility = if (tab.loading) View.VISIBLE else View.INVISIBLE
         backButton.alpha = if (tab.web?.canGoBack() == true) 1f else 0.35f
         forwardButton.alpha = if (tab.web?.canGoForward() == true) 1f else 0.35f
+    }
+
+    private fun refreshGroupBar() {
+        if (!::groupBar.isInitialized) return
+        groupBar.removeAllViews()
+        val enabled = app.prefs.tabGroups && app.prefs.groupsBar && app.tabs.list.isNotEmpty()
+        groupScroll.visibility = if (enabled) View.VISIBLE else View.GONE
+        if (!enabled) return
+        val current = app.tabs.current ?: return
+        groupBar.addView(label(current.group, 12f, R.color.muted).apply { setPadding(dp(8), 0, dp(8), 0) })
+        app.tabs.list.filter { it.group == current.group }.forEach { tab ->
+            val chip = button(tab.title.ifBlank { tab.url.ifBlank { "New tab" } }) { app.tabs.show(tab) }
+            chip.maxWidth = dp(112)
+            chip.textSize = 13f
+            chip.alpha = if (tab.id == current.id) 1f else 0.65f
+            chip.setOnLongClickListener {
+                AlertDialog.Builder(this).setItems(arrayOf("Close tab", "Move to group")) { _, which ->
+                    if (which == 0) app.tabs.close(tab) else chooseTabGroup(tab)
+                }.show()
+                true
+            }
+            groupBar.addView(chip)
+        }
+        groupBar.addView(button("+") { app.tabs.newTab(group = current.group) })
+        groupBar.addView(button("▦") { chooseGroup() })
+    }
+
+    private fun chooseGroup() {
+        val groups = (app.tabs.list.map { it.group } + "Default").distinct().sorted()
+        AlertDialog.Builder(this).setTitle("Tab groups").setItems((groups + "New group…").toTypedArray()) { _, which ->
+            if (which == groups.size) {
+                val input = EditText(this).apply { hint = "Group name" }
+                AlertDialog.Builder(this).setTitle("New tab group").setView(input)
+                    .setPositiveButton("Create") { _, _ ->
+                        val name = input.text.toString().trim().take(40).ifBlank { "Group ${groups.size + 1}" }
+                        app.tabs.newTab(group = name)
+                    }.setNegativeButton("Cancel", null).show()
+            } else app.tabs.list.firstOrNull { it.group == groups[which] }?.let { app.tabs.show(it) }
+        }.show()
+    }
+
+    private fun chooseTabGroup(tab: Tab) {
+        val groups = (app.tabs.list.map { it.group } + "Default").distinct().sorted()
+        AlertDialog.Builder(this).setTitle("Move tab to group").setItems((groups + "New group…").toTypedArray()) { _, which ->
+            if (which == groups.size) {
+                val input = EditText(this).apply { hint = "Group name" }
+                AlertDialog.Builder(this).setTitle("New tab group").setView(input)
+                    .setPositiveButton("Move") { _, _ -> tab.group = input.text.toString().trim().take(40).ifBlank { "Group ${groups.size + 1}" }; app.tabs.save(); refreshGroupBar() }
+                    .setNegativeButton("Cancel", null).show()
+            } else { tab.group = groups[which]; app.tabs.save(); refreshGroupBar() }
+        }.show()
     }
 
     private fun showAddress(tab: Tab) {
@@ -352,7 +408,6 @@ class MainActivity : Activity(), Host {
 
     fun reload(tab: Tab) {
         val view = tab.web ?: return
-        web.applyStyles(tab, view)
         view.reload()
     }
 
@@ -363,22 +418,6 @@ class MainActivity : Activity(), Host {
         if (now - lastPopupNotice < 5000) return
         lastPopupNotice = now
         say("Blocked a pop-up from ${Tabs.hostOf(tab.url)}")
-    }
-
-    fun pickElement(tab: Tab) {
-        tab.picking = true
-        tab.web?.evaluateJavascript(Scripts.PICKER, null)
-        say("Tap the element to hide")
-    }
-
-    fun hidden(tab: Tab, selector: String) {
-        tab.picking = false
-        if (selector.length > 600 || selector.any { it == '{' || it == '}' }) return
-        val site = Tabs.siteOf(tab.url)
-        if (site.isEmpty()) return
-        app.prefs.setHidden(site, app.prefs.hidden(site) + selector)
-        tab.web?.let { web.applyStyles(tab, it) }
-        say("Hidden on $site")
     }
 
     fun showFind() {
@@ -395,24 +434,22 @@ class MainActivity : Activity(), Host {
 
     fun longPress(tab: Tab, view: WebView): Boolean {
         val hit = view.hitTestResult
-        val url = hit.extra ?: return false
-        val isLink = hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE
-        val isImage = hit.type == WebView.HitTestResult.IMAGE_TYPE ||
-            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-        if ((!isLink && !isImage) || !url.startsWith("http")) return false
-        val options = mutableListOf("Open in new tab", "Open in background tab", "Copy address")
-        if (isImage) options.add("Download image")
-        AlertDialog.Builder(this).setTitle(url).setItems(options.toTypedArray()) { _, which ->
+        val raw = hit.extra ?: return false
+        val isLinkedImage = hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        val isLink = hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE || isLinkedImage
+        val isImage = hit.type == WebView.HitTestResult.IMAGE_TYPE || isLinkedImage
+        if (!isLink && !isImage) return false
+        val url = raw.trim().let { runCatching { Uri.parse(it).normalizeScheme().toString() }.getOrDefault(it) }
+        if (isLink) {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("link", url))
+            return true
+        }
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        AlertDialog.Builder(this).setTitle(url).setItems(arrayOf("Open in new tab", "Open in background tab", "Download image")) { _, which ->
             when (which) {
                 0 -> app.tabs.newTab(url, tab.private, tab.id)
-                1 -> {
-                    app.tabs.newTab(url, tab.private, tab.id, show = false)
-                    app.tabs.current?.let { refresh(it) }
-                }
-                2 -> {
-                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("link", url))
-                }
-                3 -> download(tab, url, view.settings.userAgentString, null, null)
+                1 -> app.tabs.newTab(url, tab.private, tab.id, show = false)
+                2 -> download(tab, url, view.settings.userAgentString, null, null)
             }
         }.show()
         return true
@@ -600,8 +637,7 @@ class MainActivity : Activity(), Host {
             val view = tab.web ?: return@forEach
             view.settings.javaScriptEnabled = app.prefs.javascript
             view.settings.mediaPlaybackRequiresUserGesture = app.prefs.videoNeedsTap
-            web.applyStyles(tab, view)
-        }
+            }
         Power.applyFrameRate(window, app.prefs)
     }
 
@@ -646,7 +682,6 @@ class MainActivity : Activity(), Host {
 
     override fun onStop() {
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
-        app.shield.totalBlocked()
         app.tabs.onBackground()
         super.onStop()
     }

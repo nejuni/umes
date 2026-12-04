@@ -3,7 +3,6 @@ package com.nejuni.umes
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.webkit.WebView
-import androidx.webkit.ScriptHandler
 import org.json.JSONObject
 import java.io.File
 
@@ -31,7 +30,6 @@ class Tab(
     /** Frames that are playing media right now. */
     val playingFrames = HashSet<Any>()
     val playing get() = playingFrames.isNotEmpty()
-    var picking = false
     var leftPlaying = false
     var quietSince = 0L
     var onCall = false
@@ -40,11 +38,7 @@ class Tab(
     var dnsTries = 0
     val crashes = ArrayList<Long>()
     var restoreHandler: ScriptHandler? = null
-    var hideHandler: ScriptHandler? = null
-    var hideScript = ""
-
-    /** Read from network threads by the ad blocker. */
-    @Volatile var pageHost = ""
+    var group: String = "Default"
 
     val isBlank get() = url.isEmpty()
     val label get() = title.ifBlank { url.ifBlank { "New tab" } }

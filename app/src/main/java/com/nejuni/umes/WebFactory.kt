@@ -1,8 +1,9 @@
 package com.nejuni.umes
 
 import android.annotation.SuppressLint
-import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Build
+import android.content.pm.verify.domain.DomainVerificationUserState
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
@@ -14,7 +15,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -45,7 +45,6 @@ class WebFactory(private val activity: MainActivity) {
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     fun create(tab: Tab): WebView {
-        app.shield.hookWorkers()
         val web = if (tab.private) {
             WebView(activity).also { usePrivateProfile(it) }
         } else {
@@ -87,8 +86,6 @@ class WebFactory(private val activity: MainActivity) {
                 when {
                     text == "play" -> app.tabs.mediaChanged(tab, reply, true)
                     text == "quiet" -> app.tabs.mediaChanged(tab, reply, false)
-                    // Accepted only right after the user chose "Hide an element".
-                    text.startsWith("hide:") && tab.picking && mainFrame -> activity.hidden(tab, text.removePrefix("hide:"))
                 }
             }
         }
@@ -96,24 +93,7 @@ class WebFactory(private val activity: MainActivity) {
             WebViewCompat.addDocumentStartJavaScript(web, Scripts.MEDIA, setOf("*"))
             WebViewCompat.addDocumentStartJavaScript(web, Scripts.TYPING, setOf("*"))
         }
-        applyStyles(tab, web)
         return web
-    }
-
-    private fun styleScript(): String = Scripts.styles(
-        if (app.shield.enabled) Shield.COSMETIC else "",
-        app.shield.allowed,
-        app.prefs.allHidden(),
-    )
-
-    /** Reinstalls the stylesheet script only when its content changed. */
-    fun applyStyles(tab: Tab, web: WebView) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        val script = styleScript()
-        if (script == tab.hideScript) return
-        tab.hideHandler?.remove()
-        tab.hideHandler = WebViewCompat.addDocumentStartJavaScript(web, script, setOf("*"))
-        tab.hideScript = script
     }
 
     fun applyDesktop(web: WebView, desktop: Boolean) {
@@ -138,8 +118,6 @@ class WebFactory(private val activity: MainActivity) {
         }
         ProfileStore.getInstance().getOrCreateProfile(PRIVATE)
         WebViewCompat.setProfile(web, PRIVATE)
-        ProfileStore.getInstance().getProfile(PRIVATE)?.serviceWorkerController
-            ?.setServiceWorkerClient(app.shield.workerClient)
     }
 
     fun forgetPrivate() {
@@ -153,24 +131,21 @@ class WebFactory(private val activity: MainActivity) {
     private fun client(tab: Tab) = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val scheme = request.url.scheme?.lowercase()
-            if (scheme in listOf("http", "https", "about", "data", "blob", "javascript")) return false
+            if (scheme in listOf("http", "https", "about", "data", "blob", "javascript")) {
+                if (request.isForMainFrame && request.hasGesture() && app.prefs.allowAppLinks &&
+                    scheme in listOf("http", "https") && openInLinkedApp(request.url)) return true
+                return false
+            }
             if (request.isForMainFrame && request.hasGesture()) openOutside(view, request.url)
             return true
-        }
-
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (request.isForMainFrame) tab.pageHost = request.url.host.orEmpty()
-            return app.shield.intercept(request, tab.pageHost)
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             tab.loading = true
             tab.failed = false
             tab.onCall = false
-            tab.picking = false
             tab.playingFrames.clear()
             tab.url = if (url == "about:blank") tab.url else url
-            tab.pageHost = Tabs.hostOf(tab.url)
             activity.refresh(tab)
         }
 
@@ -189,7 +164,6 @@ class WebFactory(private val activity: MainActivity) {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 view.evaluateJavascript(Scripts.MEDIA, null)
                 view.evaluateJavascript(Scripts.TYPING, null)
-                view.evaluateJavascript(styleScript(), null)
             }
             tab.kept?.let { kept ->
                 view.evaluateJavascript(
@@ -293,6 +267,27 @@ class WebFactory(private val activity: MainActivity) {
         }
     }
 
+    private fun openInLinkedApp(uri: Uri): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val host = uri.host ?: return false
+        val handlers = activity.packageManager.queryIntentActivities(intent, 0)
+        val handler = handlers.firstOrNull { info ->
+            val packageName = info.activityInfo.packageName
+            if (packageName == activity.packageName) return@firstOrNull false
+            val state = try {
+                activity.getSystemService(android.content.pm.verify.domain.DomainVerificationManager::class.java)
+                    .getDomainVerificationUserState(packageName)?.hostToStateMap?.get(host)
+            } catch (_: Exception) { null }
+            state == DomainVerificationUserState.DOMAIN_STATE_VERIFIED || state == DomainVerificationUserState.DOMAIN_STATE_SELECTED
+        } ?: return false
+        return try {
+            intent.setPackage(handler.activityInfo.packageName)
+            activity.startActivity(intent)
+            true
+        } catch (_: Exception) { false }
+    }
+
     /** Hands tel:, mailto:, intent: and app links to other apps. */
     private fun openOutside(view: WebView, uri: Uri) {
         val intent = try {
@@ -305,14 +300,9 @@ class WebFactory(private val activity: MainActivity) {
         intent.addCategory(Intent.CATEGORY_BROWSABLE)
         intent.component = null
         intent.selector = null
-        try {
-            activity.startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
+        try { activity.startActivity(intent) } catch (_: Exception) {
             val fallback = intent.getStringExtra("browser_fallback_url")
             if (fallback != null && fallback.startsWith("http")) view.loadUrl(fallback)
-            else activity.say("No app can open this link")
-        } catch (e: SecurityException) {
-            activity.say("This link cannot be opened")
         }
     }
 

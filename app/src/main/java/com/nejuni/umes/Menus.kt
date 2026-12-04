@@ -3,6 +3,7 @@ package com.nejuni.umes
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Intent
+import android.app.DownloadManager
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
@@ -13,7 +14,6 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
-import com.nejuni.umes.core.Hosts
 import java.text.DateFormat
 import java.util.Date
 
@@ -59,21 +59,8 @@ class Menus(private val ui: MainActivity) {
                 tabs.save()
             }
             val host = Tabs.hostOf(tab.url)
-            val site = Hosts.site(host)
+            val site = host
             if (site.isNotEmpty()) {
-                if (app.shield.enabled) {
-                    item(if (app.shield.isAllowed(host)) "Block ads on $site" else "Allow ads on $site") {
-                        app.shield.toggleSite(host)
-                        ui.reload(tab)
-                    }
-                }
-                item("Hide an element") { ui.pickElement(tab) }
-                if (app.prefs.hidden(site).isNotEmpty()) {
-                    item("Show hidden elements again") {
-                        app.prefs.setHidden(site, emptySet())
-                        ui.reload(tab)
-                    }
-                }
                 val popups = site in app.prefs.popupAllowedSites
                 item(if (popups) "Block pop-ups on $site" else "Allow pop-ups on $site") {
                     val set = app.prefs.popupAllowedSites
@@ -81,7 +68,9 @@ class Menus(private val ui: MainActivity) {
                 }
             }
         }
-        item("Settings (${app.shield.totalBlocked()} requests blocked)") { settings() }
+        item("Downloads") { try { ui.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) { ui.say("Downloads are not available") } }
+        item("Settings") { settings() }
+        item("Customise menu") { AlertDialog.Builder(ui).setMessage("The browser menu is currently fixed.").setPositiveButton("Close", null).show() }
         menu.setOnMenuItemClickListener {
             actions[it.itemId]()
             true
@@ -228,6 +217,37 @@ class Menus(private val ui: MainActivity) {
     private fun <T> pick(title: String, options: List<Pair<String, T>>, now: T, set: (T) -> Unit) =
         choose(title, options.map { it.first }, options.indexOfFirst { it.second == now }) { set(options[it].second) }
 
+    private fun settingsList(title: String, rows: List<Pair<String, () -> Unit>>) {
+        AlertDialog.Builder(ui).setTitle(title).setItems(rows.map { it.first }.toTypedArray()) { _, which -> rows[which].second() }
+            .setPositiveButton("Back") { _, _ -> settings() }.show()
+    }
+
+    private fun tabSettings() {
+        val p = app.prefs
+        settingsList("Tabs and tab groups", listOf(
+            "Enable tab groups: ${if (p.tabGroups) "On" else "Off"}" to { p.tabGroups = !p.tabGroups; app.tabs.current?.let { ui.refresh(it) }; tabSettings() },
+            "Tab groups bar: ${if (p.groupsBar) "On" else "Off"}" to { p.groupsBar = !p.groupsBar; app.tabs.current?.let { ui.refresh(it) }; tabSettings() },
+            "Open links in current tab group: ${if (p.linksInGroup) "On" else "Off"}" to { p.linksInGroup = !p.linksInGroup; tabSettings() },
+            "Show open tabs" to { tabList() },
+        ))
+    }
+
+    private fun mediaSettings() {
+        val p = app.prefs
+        settingsList("Media", listOf(
+            "Widevine DRM: ${if (p.widevine) "On" else "Off"}" to { p.widevine = !p.widevine; mediaSettings() },
+            "Video waits for a tap: ${if (p.videoNeedsTap) "On" else "Off"}" to { p.videoNeedsTap = !p.videoNeedsTap; ui.applySettings(); mediaSettings() },
+            "Pause media when switching tabs: ${if (p.pauseOnLeave) "On" else "Off"}" to { p.pauseOnLeave = !p.pauseOnLeave; mediaSettings() },
+        ))
+    }
+
+    private fun linkSettings() {
+        val p = app.prefs
+        settingsList("Privacy and links", listOf(
+            "Allow app links to open in apps outside umes: ${if (p.allowAppLinks) "On" else "Off"}" to { p.allowAppLinks = !p.allowAppLinks; linkSettings() },
+        ))
+    }
+
     fun settings() {
         val p = app.prefs
         val labels = ArrayList<String>()
@@ -245,13 +265,9 @@ class Menus(private val ui: MainActivity) {
         val live = listOf("2" to 2, "3" to 3, "4" to 4)
         val close = listOf("Never" to 0, "12 hours" to 12, "1 day" to 24, "1 week" to 168, "1 month" to 720)
 
-        toggle("Ad blocker", app.shield.enabled) { app.shield.turn(it) }
-        add("Update ad filter list (${app.shield.size} domains)") {
-            confirm("Download the StevenBlack hosts list from GitHub (a few MB)?") {
-                ui.say("Updating filter list…")
-                app.shield.update { ui.say(it) }
-            }
-        }
+        add("Tabs and tab groups") { tabSettings() }
+        add("Media") { mediaSettings() }
+        add("Privacy and links") { linkSettings() }
         toggle("Block pop-ups", p.blockPopups) { p.blockPopups = it }
         add("Sleep idle tabs after: ${sleep.firstOrNull { it.second == p.sleepMinutes }?.first}") {
             pick("Sleep idle tabs after", sleep, p.sleepMinutes) { p.sleepMinutes = it }

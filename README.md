@@ -1,6 +1,6 @@
 # umes
 
-A small Android browser on the built-in WebView, with an ad blocker and tabs that sleep to save RAM and battery.
+A small Android browser on the built-in WebView, with tab groups and tabs that sleep to save RAM and battery.
 Kotlin, package `com.nejuni.umes`, minSdk 30, targetSdk 36.
 
 ## Build with GitHub Actions
@@ -21,13 +21,12 @@ temporary debug key, and you must uninstall before installing a newer build.
 
 There is no Gradle wrapper. The workflow installs Gradle 9.8.0 (AGP 9.5.1, JDK 17).
 
-## Ad blocker
+## Tabs and settings
 
-- Blocks third-party requests to a short built-in list (`app/src/main/assets/blocklist.txt`).
-- **Settings → Update ad filter list** downloads the much larger StevenBlack hosts list.
-- Hides a few common ad boxes with CSS. **Menu → Hide an element** hides anything else, per site.
-- Per-site "Allow ads", a blocked-request counter, and pop-up blocking.
-- It works by domain, so ads served from the site's own domain (YouTube video ads, for example) get through.
+- Tabs can be assigned to named groups, with a quick group strip and group-aware link opening.
+- App links open in other apps when Android verifies or the user selects that app for the linked domain.
+- Long-pressing a link copies its normalized address directly to the clipboard without an in-app notice.
+- Media settings include the Widevine DRM preference and video autoplay behavior. Widevine capability itself is supplied by Android System WebView.
 
 ## Saving RAM and battery
 

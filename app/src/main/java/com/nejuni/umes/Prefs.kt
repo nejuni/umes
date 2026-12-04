@@ -9,7 +9,6 @@ class Prefs(context: Context) {
     private fun bool(key: String, def: Boolean) = p.getBoolean(key, def)
     private fun put(key: String, v: Boolean) = p.edit().putBoolean(key, v).apply()
 
-    var adblock: Boolean get() = bool("adblock", true); set(v) = put("adblock", v)
     var blockPopups: Boolean get() = bool("popups", true); set(v) = put("popups", v)
     var javascript: Boolean get() = bool("js", true); set(v) = put("js", v)
     var videoNeedsTap: Boolean get() = bool("autoplay", true); set(v) = put("autoplay", v)
@@ -21,22 +20,19 @@ class Prefs(context: Context) {
     /** 0 means never. */
     var closeAfterHours: Int get() = p.getInt("closeAfter", 0); set(v) = p.edit().putInt("closeAfter", v).apply()
     var search: Int get() = p.getInt("search", 0); set(v) = p.edit().putInt("search", v).apply()
-    var blockedTotal: Long get() = p.getLong("blockedTotal", 0); set(v) = p.edit().putLong("blockedTotal", v).apply()
 
     private fun readSet(key: String): Set<String> = p.getStringSet(key, emptySet())?.toSet() ?: emptySet()
     private fun putSet(key: String, v: Set<String>) = p.edit().putStringSet(key, HashSet(v)).apply()
 
-    var adsAllowedSites: Set<String> get() = readSet("adsAllowed"); set(v) = putSet("adsAllowed", v)
     var popupAllowedSites: Set<String> get() = readSet("popupAllowed"); set(v) = putSet("popupAllowed", v)
 
     var sleepOnLeave: Boolean get() = bool("sleepOnLeave", true); set(v) = put("sleepOnLeave", v)
 
-    fun hidden(site: String): Set<String> = readSet("hide:$site")
-    fun setHidden(site: String, selectors: Set<String>) {
-        if (selectors.isEmpty()) p.edit().remove("hide:$site").apply() else putSet("hide:$site", selectors)
-    }
-    fun allHidden(): Map<String, Set<String>> =
-        p.all.keys.filter { it.startsWith("hide:") }.sorted().associate { it.removePrefix("hide:") to readSet(it) }
+    var allowAppLinks: Boolean get() = bool("allowAppLinks", true); set(v) = put("allowAppLinks", v)
+    var widevine: Boolean get() = bool("widevine", true); set(v) = put("widevine", v)
+    var tabGroups: Boolean get() = bool("tabGroups", true); set(v) = put("tabGroups", v)
+    var groupsBar: Boolean get() = bool("groupsBar", true); set(v) = put("groupsBar", v)
+    var linksInGroup: Boolean get() = bool("linksInGroup", true); set(v) = put("linksInGroup", v)
 
     val searchTemplate: String get() = ENGINES[search.coerceIn(0, ENGINES.size - 1)].second
 
