@@ -3,6 +3,7 @@ package com.nejuni.umes
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.webkit.WebView
+import androidx.webkit.ScriptHandler
 import org.json.JSONObject
 import java.io.File
 
@@ -43,3 +44,5 @@ class Tab(
     val isBlank get() = url.isEmpty()
     val label get() = title.ifBlank { url.ifBlank { "New tab" } }
 }
+
+
