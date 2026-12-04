@@ -2,17 +2,21 @@ package com.nejuni.umes
 
 import android.app.AlertDialog
 import android.app.Dialog
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.content.Intent
+import android.content.Context
 import android.app.DownloadManager
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.view.WindowManager
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.ListView
-import android.widget.PopupMenu
 import android.widget.TextView
 import java.text.DateFormat
 import java.util.Date
@@ -24,58 +28,156 @@ class Menus(private val ui: MainActivity) {
 
     fun main(anchor: View) {
         val tab = tabs.current ?: return
-        val menu = PopupMenu(ui, anchor)
-        val actions = ArrayList<() -> Unit>()
-        fun item(label: String, action: () -> Unit) {
-            menu.menu.add(0, actions.size, actions.size, label)
-            actions.add(action)
+        val dialog = Dialog(ui)
+        val card = LinearLayout(ui).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(ui.getColor(R.color.field), ui.dp(24))
+            clipToOutline = true
+            elevation = ui.dp(12).toFloat()
         }
-        item("New tab") { tabs.newTab() }
-        if (ui.web.canBrowsePrivately) item("New private tab") { tabs.newTab(private = true) }
+        val list = LinearLayout(ui).apply { orientation = LinearLayout.VERTICAL }
+        val screenHeight = ui.resources.displayMetrics.heightPixels
+        val scroller = ScrollView(ui).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = false
+            addView(list)
+        }
+        card.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        fun divider() {
+            list.addView(View(ui).apply { setBackgroundColor(ui.getColor(R.color.muted)); alpha = 0.22f },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1)).apply {
+                    leftMargin = ui.dp(16); rightMargin = ui.dp(16)
+                })
+        }
+        fun item(icon: String, title: String, action: () -> Unit) {
+            val line = LinearLayout(ui).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ui.dp(18), 0, ui.dp(16), 0)
+                minimumHeight = ui.dp(52)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { dialog.dismiss(); action() }
+                val ripple = android.util.TypedValue()
+                ui.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                setBackgroundResource(ripple.resourceId)
+            }
+            line.addView(TextView(ui).apply {
+                text = icon; gravity = Gravity.CENTER; setTextColor(ui.getColor(R.color.text))
+                textSize = 23f
+            }, LinearLayout.LayoutParams(ui.dp(38), ViewGroup.LayoutParams.MATCH_PARENT))
+            line.addView(TextView(ui).apply {
+                text = title; setTextColor(ui.getColor(R.color.text)); textSize = 16f
+                maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ui.dp(16), ui.dp(8), 0, ui.dp(8))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            list.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
+        item("＋", "New tab") { tabs.newTab() }
+        if (ui.web.canBrowsePrivately) item("◉", "New Private tab") { tabs.newTab(private = true) }
+        divider()
         if (tab.web != null) {
-            item(if (tab.loading) "Stop" else "Reload") {
+            item("↻", if (tab.loading) "Stop" else "Reload") {
                 if (tab.loading) tab.web?.stopLoading() else ui.reload(tab)
             }
             val saved = app.library.bookmarks.contains(tab.url)
-            item(if (saved) "Remove bookmark" else "Bookmark this page") {
+            item("▣", if (saved) "Remove bookmark" else "Bookmark this page") {
                 if (saved) app.library.bookmarks.remove(tab.url) else app.library.bookmarks.add(tab.url, tab.label)
             }
         }
-        item("Bookmarks") { pages("Bookmarks", app.library.bookmarks) }
-        item("History") { pages("History", app.library.history) }
-        item("Closed tabs") { pages("Closed tabs", app.library.archive) }
+        item("◷", "History") { pages("History", app.library.history) }
+        item("↓", "Downloads") { openDownloads() }
+        item("▤", "Bookmarks") { pages("Bookmarks", app.library.bookmarks) }
         if (tab.web != null) {
-            item("Find in page") { ui.showFind() }
-            item("Share") {
+            item("⌕", "Find in page") { ui.showFind() }
+            item("↗", "Share") {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url)
                 ui.startActivity(Intent.createChooser(send, "Share link"))
             }
-            item(if (tab.desktop) "Mobile site" else "Desktop site") {
+            item("▣", if (tab.desktop) "Mobile site" else "Desktop site") {
                 tab.desktop = !tab.desktop
-                tab.web?.let {
-                    ui.web.applyDesktop(it, tab.desktop)
-                    it.reload()
-                }
+                tab.web?.let { ui.web.applyDesktop(it, tab.desktop); it.reload() }
                 tabs.save()
             }
-            val host = Tabs.hostOf(tab.url)
-            val site = host
+            val site = Tabs.hostOf(tab.url)
             if (site.isNotEmpty()) {
                 val popups = site in app.prefs.popupAllowedSites
-                item(if (popups) "Block pop-ups on $site" else "Allow pop-ups on $site") {
+                item("◉", if (popups) "Block pop-ups on $site" else "Allow pop-ups on $site") {
                     val set = app.prefs.popupAllowedSites
                     app.prefs.popupAllowedSites = if (popups) set - site else set + site
                 }
             }
         }
-        item("Downloads") { try { ui.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) } catch (_: Exception) { ui.say("Downloads are not available") } }
-        item("Settings") { settings() }
-        item("Customise menu") { AlertDialog.Builder(ui).setMessage("The browser menu is currently fixed.").setPositiveButton("Close", null).show() }
-        menu.setOnMenuItemClickListener {
-            actions[it.itemId]()
-            true
+        divider()
+        item("⚙", "Settings") { settings() }
+        divider()
+        item("⚒", "Customise menu") {
+            AlertDialog.Builder(ui).setTitle("Customise menu")
+                .setMessage("Menu shortcuts can be customised in a future update.")
+                .setPositiveButton("Close", null).show()
         }
-        menu.show()
+
+        val quick = LinearLayout(ui).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(12))
+        }
+        fun quickAction(icon: String, description: String, action: () -> Unit) {
+            val control = TextView(ui).apply {
+                text = icon; gravity = Gravity.CENTER; textSize = 23f
+                setTextColor(ui.getColor(R.color.text))
+                background = rounded(ui.getColor(R.color.bar), ui.dp(40))
+                isClickable = true; isFocusable = true; contentDescription = description
+                setOnClickListener { dialog.dismiss(); action() }
+            }
+            quick.addView(control, LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)).apply {
+                leftMargin = ui.dp(4); rightMargin = ui.dp(4)
+            })
+        }
+        quickAction("↗", "Share page") {
+            if (tab.web != null) {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url)
+                ui.startActivity(Intent.createChooser(send, "Share link"))
+            }
+        }
+        quickAction("⌂", "New tab") { tabs.newTab() }
+        quickAction("▣", "Bookmarks") { pages("Bookmarks", app.library.bookmarks) }
+        quickAction("↓", "Downloads") { openDownloads() }
+        quickAction("↻", "Reload") { if (tab.loading) tab.web?.stopLoading() else ui.reload(tab) }
+        card.addView(quick, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        dialog.setContentView(card)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.38f)
+            attributes = attributes.apply { gravity = Gravity.BOTTOM or Gravity.END }
+        }
+        dialog.show()
+        val width = minOf((ui.resources.displayMetrics.widthPixels * 0.70f).toInt(), ui.dp(360))
+        list.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec((screenHeight * 0.70f).toInt(), View.MeasureSpec.AT_MOST),
+        )
+        scroller.layoutParams = scroller.layoutParams.apply { height = minOf(list.measuredHeight, (screenHeight * 0.70f).toInt()) }
+        dialog.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.window?.attributes = dialog.window?.attributes?.apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            y = ui.dp(34)
+        }
+    }
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radius.toFloat()
+    }
+
+    private fun openDownloads() {
+        try { ui.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+        catch (_: Exception) { ui.say("Downloads are not available") }
     }
 
     private fun row(): LinearLayout = LinearLayout(ui).apply {
@@ -292,3 +394,4 @@ class Menus(private val ui: MainActivity) {
             .setPositiveButton("Close", null).show()
     }
 }
+

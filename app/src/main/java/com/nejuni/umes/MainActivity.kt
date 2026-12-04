@@ -253,7 +253,6 @@ class MainActivity : Activity(), Host {
 
     private fun showStartPage() {
         startList.removeAllViews()
-        startList.addView(label("umes", 44f, R.color.accent))
         app.library.bookmarks.all().take(30).forEach { entry ->
             startList.addView(label(entry.title.ifBlank { entry.url }, 16f, R.color.text).apply {
                 setPadding(0, dp(14), 0, dp(2))
